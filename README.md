@@ -1,10 +1,16 @@
 # Coding Agent Workspace
 
-This is an unofficial source snapshot based on [T3 Code](https://github.com/pingdotgg/t3code). This project has no affiliation with or endorsement from T3 Tools, Inc.
+This is an unofficial build of [T3 Code](https://github.com/pingdotgg/t3code). This project has no affiliation with or endorsement from T3 Tools, Inc.
 
-See the [development runbook](./docs/operations/00_development.md#first-checkout) for source setup. The installation links below refer to upstream releases.
+See the [development runbook](./docs/operations/00_development.md#first-checkout) for source setup. The [Install](#install) section refers to upstream releases.
 
-This snapshot omits the upstream reference checkouts in `.repos/` and the prebuilt Ghostty terminal libraries. Build the terminal assets from the [web](./apps/web/src/terminal/ghostty/README.md) or [mobile](./apps/mobile/modules/t3-terminal/README.md) instructions for your target.
+This checkout includes the [Ghostty WebAssembly files](./apps/web/src/terminal/ghostty/README.md) used by the desktop app. It omits the upstream references in `.repos/` and the Android Ghostty libraries. See the [mobile build instructions](./apps/mobile/modules/t3-terminal/README.md) for Android.
+
+## Unofficial desktop builds
+
+Open [Build Coding Agent Workspace](https://github.com/XF-FS/coding-agent-workspace/actions/workflows/build-desktop.yml) and select **Run workflow** to build a branch. Manual builds append `-xf.<run number>` to the desktop package version. Pushing a tag such as `desktop-v1.2.3` builds that commit as version `1.2.3`. Ordinary branch pushes do not trigger packaging.
+
+Sign in to GitHub and download the `Coding-Agent-Workspace-` installers from **Artifacts** on the run page. Choose `mac-arm64.dmg` for Apple silicon, `mac-x64.dmg` for Intel Macs, `win-x64.exe` for Windows, or `linux-x64.AppImage` for Linux. These builds have no publisher signature or Apple notarization. The workflow does not publish a GitHub Release.
 
 ## Upstream overview
 

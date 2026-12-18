@@ -1,0 +1,145 @@
+name: Build Coding Agent Workspace
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: Build desktop, web and server
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Set the same version for all clients and the server
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            version="${GITHUB_REF_NAME#desktop-v}"
+          else
+            version="$(node -p "require('./apps/desktop/package.json').version")-xf.${GITHUB_RUN_NUMBER}"
+          fi
+          node .github/scripts/set-release-version.cjs "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - run: vp run build:desktop:bundle
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          # The embedded web client needs its .vite/manifest.json.
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Build the matching Linux runtime for Windows Subsystem for Linux
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y patchelf
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+          mkdir -p monitor/linux-x64
+          cp native/resource-monitor/target/release/t3-resource-monitor monitor/linux-x64/
+          node apps/server/scripts/cli.ts build-exe --verbose
+          node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" --resource-monitor-dir monitor
+          node scripts/smoke-cli-archive.ts --archive release-cli/*.tar.gz --expect-version "$VERSION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wsl-runtime
+          path: release-cli/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    needs: bundle
+    name: ${{ matrix.platform }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, platform: mac, arch: arm64, target: dmg, ext: dmg }
+          - { runner: macos-26-intel, platform: mac, arch: x64, target: dmg, ext: dmg }
+          - { runner: windows-2025, platform: win, arch: x64, target: nsis, ext: exe }
+          - { runner: ubuntu-24.04, platform: linux, arch: x64, target: AppImage, ext: AppImage }
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.bundle.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-bundle
+          path: apps
+
+      - if: matrix.platform == 'win'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wsl-runtime
+          path: wsl-runtime
+
+      - name: Install Linux desktop libraries
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1 xvfb
+
+      - name: Package the installer
+        shell: bash
+        run: |
+          node .github/scripts/set-release-version.cjs "$VERSION"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export T3CODE_DESKTOP_WSL_RUNTIME="wsl-runtime/t3-$VERSION-linux-x64.tar.gz"
+          fi
+          node scripts/build-desktop-artifact.ts --skip-build --verbose --build-version "$VERSION" \
+            --platform ${{ matrix.platform }} --arch ${{ matrix.arch }} --target ${{ matrix.target }}
+          mv release/*.${{ matrix.ext }} "Coding-Agent-Workspace-$VERSION-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.ext }}"
+
+      - name: Open the packaged macOS app and a sample thread
+        if: matrix.platform == 'mac'
+        run: |
+          mount="$RUNNER_TEMP/desktop-dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" Coding-Agent-Workspace-*.dmg
+          trap 'hdiutil detach "$mount" -force' EXIT
+          apps=("$mount"/*.app)
+          app="${apps[0]}"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          node scripts/smoke-desktop-app.ts --executable "$app/Contents/MacOS/$executable"
+
+      - name: Open the packaged Linux app and a sample thread
+        if: matrix.platform == 'linux'
+        run: |
+          chmod +x Coding-Agent-Workspace-*.AppImage
+          ./Coding-Agent-Workspace-*.AppImage --appimage-extract >/dev/null
+          xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$PWD/squashfs-root/t3code"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: Coding-Agent-Workspace-*.${{ matrix.ext }}
+          archive: false
+          if-no-files-found: error
