@@ -34,7 +34,10 @@ jobs:
           node .github/scripts/set-release-version.cjs "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - run: vp run build:desktop:bundle
+      - name: Build with public T3 Connect configuration
+        run: |
+          cp .env.example .env
+          vp run build:desktop:bundle
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

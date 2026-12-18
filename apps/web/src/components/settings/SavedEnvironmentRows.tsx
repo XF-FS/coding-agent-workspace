@@ -879,7 +879,7 @@ function ConfiguredCloudLinkRow({
           description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
         />
       )}
-      {signedOut && showSwitch ? null : (
+      {cloudLinkState.data?.tunnelOnly || (signedOut && showSwitch) ? null : (
         <SettingsRow
           title={setting("publish-agent-activity").title}
           description={
@@ -903,7 +903,7 @@ function ConfiguredCloudLinkRow({
           }
         />
       )}
-      {managedTunnelActive && !signedOut ? (
+      {managedTunnelActive && !signedOut && !cloudLinkState.data?.tunnelOnly ? (
         <SettingsRow
           title={setting("hold-webhooks-while-offline").title}
           description={gt`Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T3 Connect only forwards requests and stores nothing.`}

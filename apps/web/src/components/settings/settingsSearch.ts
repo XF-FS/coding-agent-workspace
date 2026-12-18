@@ -1599,6 +1599,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "hold-webhooks-while-offline",
+    browserOnly: true,
     localEnvironmentOnly: true,
     title: msg("Hold webhooks while offline"),
     to: "/settings/access",
@@ -1609,6 +1610,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "publish-agent-activity",
+    browserOnly: true,
     localEnvironmentOnly: true,
     title: msg("Publish agent activity"),
     to: "/settings/access",

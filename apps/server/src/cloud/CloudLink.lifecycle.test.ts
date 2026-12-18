@@ -39,6 +39,8 @@ import {
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   decodeRuntimeConfig,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
@@ -264,7 +266,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
             Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
           ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+            ConfigProvider.fromEnv({
+              env: {
+                T3CODE_RELAY_URL:
+                  harness.mode === "desktop"
+                    ? "https://relay.t3.codes"
+                    : "https://relay.example.test",
+              },
+            }),
           ),
         ]),
         Effect.scoped,
@@ -466,8 +475,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
     );
   });
 
-  it.effect("registers and starts a managed tunnel at the bound IPv6 loopback address", () => {
-    const { store } = makeMemorySecretStore();
+  it.effect("links a desktop on IPv6 loopback without publishing activity", () => {
+    const { store, values } = makeMemorySecretStore([
+      [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+      [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"],
+    ]);
     const config = {
       providerKind: "cloudflare_tunnel" as const,
       connectorToken: "existing-token",
@@ -480,7 +492,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const link = yield* CloudLink.CloudLink;
       expect(
         yield* link.applyRelayConfig({
-          relayUrl: "https://relay.example.test",
+          relayUrl: "https://relay.t3.codes",
           cloudUserId: "user-123",
           environmentCredential: "environment-credential",
           cloudMintPublicKey:
@@ -489,6 +501,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
         }),
       ).toMatchObject({ ok: true, endpointRuntimeStatus: { status: "running" } });
       expect(requests).toHaveLength(1);
+      expect(requests[0]?.url).toBe(
+        "https://relay.t3.codes/v1/environments/env_123/tunnel/recovery",
+      );
       const body = requests[0]!.body;
       if (body._tag !== "Uint8Array") throw new Error("Expected a JSON recovery request");
       expect(
@@ -497,11 +512,30 @@ describe("releaseManagedTunnelOnShutdown", () => {
         origin: { localHttpHost: "[::1]", localHttpPort: 4884 },
       });
       expect(applyConfigCalls).toEqual([null, config]);
+      expect(
+        yield* link.updatePreferences({
+          publishAgentActivity: true,
+          holdWebhooksWhileOffline: true,
+        }),
+      ).toMatchObject({
+        linked: true,
+        managedTunnelActive: true,
+        tunnelOnly: true,
+        publishAgentActivity: false,
+        holdWebhooksWhileOffline: false,
+      });
+      expect(yield* link.updateLiveActivityPreference(true)).toEqual({ ok: false });
+      expect(requests).toHaveLength(1);
+      expect(yield* link.startManagedTunnelIfOriginConfirmed("http://[::1]:4884")).toBe(true);
+      yield* link.unlink();
+      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
+      expect(yield* link.startManagedTunnelIfOriginConfirmed("http://[::1]:4884")).toBe(false);
     }).pipe(
       provideReleaseHarness({
         store,
         applyConfigCalls,
         requests,
+        mode: "desktop",
         address: NetAddress.inetAddressFromIpStringUnsafe("::1", 4884),
         respond: () => Response.json({ status: "ready" }),
       }),
@@ -730,14 +764,20 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
   });
 
-  it.effect("keeps an upstream link dormant on upgrade, including its saved tunnel", () => {
+  it.effect.each([
+    { mode: "web" as const, relay: "https://relay.t3.codes" },
+    { mode: "desktop" as const, relay: "https://relay.example.test" },
+  ])("leaves a disallowed saved tunnel dormant in $mode mode", ({ mode, relay }) => {
+    const runtime =
+      '{"providerKind":"cloudflare_tunnel","connectorToken":"old-token","tunnelId":"old-tunnel"}';
     const { store } = makeMemorySecretStore([
-      [RELAY_URL_SECRET, "https://relay.t3.codes"],
+      [RELAY_URL_SECRET, relay],
       [CLOUD_LINKED_USER_ID, "old-account"],
       [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, runtime],
       [
-        CLOUD_ENDPOINT_RUNTIME_CONFIG,
-        '{"providerKind":"cloudflare_tunnel","connectorToken":"old-token","tunnelId":"old-tunnel"}',
+        CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+        `{"config":${runtime},"origin":{"localHttpHost":"127.0.0.1","localHttpPort":3773}}`,
       ],
     ]);
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
@@ -745,58 +785,28 @@ describe("releaseManagedTunnelOnShutdown", () => {
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       const origin = "http://127.0.0.1:3773";
-      expect(
-        yield* link.startManagedTunnelIfOriginConfirmed(origin, { requireConfirmedOrigin: false }),
-      ).toBe(false);
+      expect(yield* link.startManagedTunnelIfOriginConfirmed(origin)).toBe(false);
       expect(yield* link.registerManagedTunnelRecovery(origin)).toEqual({ status: "not_linked" });
       expect(yield* link.recoverManagedTunnel(origin)).toBe(false);
-      expect(requests).toEqual([]);
-      expect(applyConfigCalls).toEqual([]);
-    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
-  });
-
-  it.effect("never resumes a saved self-hosted relay on desktop", () => {
-    const { store } = makeMemorySecretStore([
-      [RELAY_URL_SECRET, "https://relay.example.test"],
-      [CLOUD_LINKED_USER_ID, "old-account"],
-      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
-      [
-        CLOUD_ENDPOINT_RUNTIME_CONFIG,
-        '{"providerKind":"cloudflare_tunnel","connectorToken":"old-token","tunnelId":"old-tunnel"}',
-      ],
-    ]);
-    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-    const applyConfigCalls: Array<unknown> = [];
-    return Effect.gen(function* () {
-      const link = yield* CloudLink.CloudLink;
-      const origin = "http://127.0.0.1:3773";
-      expect(
-        yield* link.startManagedTunnelIfOriginConfirmed(origin, { requireConfirmedOrigin: false }),
-      ).toBe(false);
-      expect(yield* link.registerManagedTunnelRecovery(origin)).toEqual({ status: "not_linked" });
-      expect(yield* link.recoverManagedTunnel(origin)).toBe(false);
-      expect(yield* link.linkState()).toMatchObject({ linked: false, linkableHere: false });
       expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
       expect(requests).toEqual([]);
       expect(applyConfigCalls).toEqual([]);
-    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests, mode: "desktop" }));
+    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests, mode }));
   });
 
   // regression: #9386 remove tunnels after hosts go offline
-  it.effect(
-    "starts the stored connector without a marker when confirmation is not required",
-    () => {
-      const config = {
-        providerKind: "cloudflare_tunnel" as const,
-        connectorToken: "existing-token",
-        tunnelId: "existing-tunnel",
-      };
-      const { store } = makeMemorySecretStore([
-        [RELAY_URL_SECRET, "https://relay.test"],
-        [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(config)],
-      ]);
-      const applyConfigCalls: Array<unknown> = [];
-      const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+  it.effect("never starts an unconfirmed connector even for a legacy caller", () => {
+    const config = {
+      providerKind: "cloudflare_tunnel" as const,
+      connectorToken: "existing-token",
+      tunnelId: "existing-tunnel",
+    };
+    const { store } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://relay.test"],
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(config)],
+    ]);
+    const applyConfigCalls: Array<unknown> = [];
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;

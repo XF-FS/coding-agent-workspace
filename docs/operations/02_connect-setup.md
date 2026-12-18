@@ -4,7 +4,9 @@ Deployment and client configuration for T3 Connect. See [T3 Connect](../internal
 
 ## Public application configuration
 
-The desktop app and its bundled server disable T3 Connect even with a configured relay or a previously linked account. The following configuration applies to standalone servers and supported non-desktop clients. T3 Connect is disabled in a fresh clone. Set these public identifiers in `.env` / `.env.local` (process env > `.env.local` > `.env`):
+The desktop installer workflow copies `.env.example` to `.env` before building. To build locally with the same public T3 Connect identifiers, copy it to `.env` before building the desktop, web and server bundles together. The desktop host only starts a tunnel for its configured relay. Desktop sign-in does not need the CLI OAuth client ID.
+
+For a self-hosted deployment, set these public identifiers in `.env` or `.env.local` (process env > `.env.local` > `.env`).
 
 ```dotenv
 T3CODE_CLERK_PUBLISHABLE_KEY=<publishable key>

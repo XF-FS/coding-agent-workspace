@@ -65,7 +65,7 @@ No. T3 Code focuses on frontier coding agents.
 
 No. Code and prompts go directly from your machine to your chosen provider. With T3 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); T3's relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
-The desktop build has no product analytics uploader or T3 Connect relay. Logs, metrics, traces, and agent feedback stay local. See [Desktop privacy and diagnostics](./telemetry.md).
+The desktop build supports T3 Connect remote access with product analytics and agent activity notifications disabled. Logs, metrics, traces, and agent feedback stay local. See [Desktop privacy and diagnostics](./telemetry.md).
 
 ## Worktrees are eating my disk. How do I clean them up?
 

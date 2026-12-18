@@ -117,7 +117,7 @@ function ConfiguredConnectOnboardingDialog() {
   const [openForAccount, setOpenForAccount] = useState<string | null>(null);
   const [step, setStep] = useState<OnboardingStep>("devices");
   const [exposeEnvironment, setExposeEnvironment] = useState(true);
-  const [publishAgentActivity, setPublishAgentActivity] = useState(true);
+  const [publishRequested, setPublishRequested] = useState(true);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -160,7 +160,7 @@ function ConfiguredConnectOnboardingDialog() {
       setRequestedAccount(null);
       setPrefilledFromLinkState(false);
       setExposeEnvironment(true);
-      setPublishAgentActivity(true);
+      setPublishRequested(true);
       setRequireDeviceApproval(false);
       setDontShowAgain(false);
       setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
@@ -169,6 +169,8 @@ function ConfiguredConnectOnboardingDialog() {
   }
 
   const linkStateData = controller.linkState.data;
+  const publishAgentActivity =
+    linkStateData === null || linkStateData.tunnelOnly ? null : publishRequested;
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
     setPrefilledFromLinkState(true);
     if (
@@ -177,7 +179,7 @@ function ConfiguredConnectOnboardingDialog() {
       linkStateData.cloudUserId === openForAccount
     ) {
       setExposeEnvironment(linkStateData.managedTunnelActive ?? linkStateData.linked);
-      setPublishAgentActivity(linkStateData.publishAgentActivity);
+      setPublishRequested(linkStateData.publishAgentActivity);
     }
   }
 
@@ -222,7 +224,7 @@ function ConfiguredConnectOnboardingDialog() {
     setIsApplying(true);
     const ok = await controller.reconcileCloudState({
       managedTunnel: exposeEnvironment,
-      publish: publishAgentActivity,
+      publish: publishAgentActivity ?? false,
     });
     setIsApplying(false);
     if (!ok) return;
@@ -293,7 +295,7 @@ function ConfiguredConnectOnboardingDialog() {
                 if (canPublishOnEnvironment(primaryEnvironmentId)) setExposeEnvironment(enabled);
               }}
               onPublishAgentActivityChange={(enabled) => {
-                if (canPublishOnEnvironment(primaryEnvironmentId)) setPublishAgentActivity(enabled);
+                if (canPublishOnEnvironment(primaryEnvironmentId)) setPublishRequested(enabled);
               }}
             />
           ) : (
@@ -355,7 +357,7 @@ function PublishStep({
   onPublishAgentActivityChange,
 }: {
   readonly exposeEnvironment: boolean;
-  readonly publishAgentActivity: boolean;
+  readonly publishAgentActivity: boolean | null;
   /** Null when this session cannot change who may connect. */
   readonly requireDeviceApproval: boolean | null;
   readonly requireDeviceApprovalLocked: boolean;
@@ -378,13 +380,15 @@ function PublishStep({
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}
         />
-        <OnboardingToggleRow
-          title={gt`Publish agent activity`}
-          description={gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`}
-          checked={publishAgentActivity}
-          disabled={disabled}
-          onCheckedChange={onPublishAgentActivityChange}
-        />
+        {publishAgentActivity !== null ? (
+          <OnboardingToggleRow
+            title={gt`Publish agent activity`}
+            description={gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`}
+            checked={publishAgentActivity}
+            disabled={disabled}
+            onCheckedChange={onPublishAgentActivityChange}
+          />
+        ) : null}
         {requireDeviceApproval !== null ? (
           <OnboardingToggleRow
             title={gt`Require approval for new devices`}

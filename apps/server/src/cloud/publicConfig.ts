@@ -5,7 +5,11 @@ import {
 } from "@t3tools/shared/connectAuth";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
-import { isUpstreamT3Hostname, normalizeSelfHostedRelayUrl } from "@t3tools/shared/relayUrl";
+import {
+  isUpstreamT3Hostname,
+  normalizeSecureRelayUrl,
+  normalizeSelfHostedRelayUrl,
+} from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -51,10 +55,13 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
-const buildTimeRelayUrl =
-  typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
-    ? ""
-    : (normalizeSelfHostedRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
+const bundledRelayUrl =
+  typeof __T3CODE_BUILD_RELAY_URL__ === "undefined" ? "" : __T3CODE_BUILD_RELAY_URL__;
+const buildTimeRelayUrl = normalizeSelfHostedRelayUrl(bundledRelayUrl) ?? "";
+export const desktopRelayUrlConfig = Config.String("T3CODE_RELAY_URL").pipe(
+  Config.withDefault(bundledRelayUrl),
+  Config.map(normalizeSecureRelayUrl),
+);
 const buildTimeClerkPublishableKey = readBuildTimeValue(
   typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined

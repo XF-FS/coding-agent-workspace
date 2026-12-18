@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  relayTelemetryEnabled,
+  resolveCloudPublicConfig,
+} from "./publicConfig.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -98,10 +102,13 @@ describe("hasCloudPublicConfig", () => {
       expect(hasCloudPublicConfig()).toBe(expected);
     });
 
-    it("disables managed Connect in the Electron shell", () => {
+    it("allows the official tunnel in Electron without enabling telemetry", () => {
+      vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.t3.codes");
       vi.stubGlobal("window", { location: new URL("file:///app/index.html"), desktopBridge: {} });
 
-      expect(hasCloudPublicConfig()).toBe(false);
+      expect(hasCloudPublicConfig()).toBe(true);
+      expect(resolveCloudPublicConfig().relayUrl).toBe("https://relay.t3.codes");
+      expect(relayTelemetryEnabled()).toBe(false);
     });
   });
 });

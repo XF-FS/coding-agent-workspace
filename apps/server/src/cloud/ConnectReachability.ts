@@ -569,15 +569,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ConnectReachability, make);
-
-export const layerDesktop = Layer.succeed(ConnectReachability, {
-  check: Effect.map(DateTime.now, (now) => ({
-    status: "unreachable" as const,
-    checkedAt: DateTime.formatIso(now),
-    cause: "not_linked" as const,
-    reason: "T3 Connect is disabled on this desktop.",
-    fix: "Connect directly to the host.",
-    hint: null,
-  })),
-  latest: Effect.fn("ConnectReachability.latest")(() => Effect.succeedNone),
-});

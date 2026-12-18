@@ -1153,10 +1153,7 @@ const layerMakeServer = Layer.unwrap(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
         // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
-        if (
-          config.mode === "desktop" ||
-          !ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)
-        ) {
+        if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
           yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
           return;
         }
@@ -1407,15 +1404,7 @@ const layerMakeServer = Layer.unwrap(
     );
 
     return layerServerApplication.pipe(
-      Layer.provide(
-        CloudLink.layer.pipe(
-          Layer.provideMerge(
-            config.mode === "desktop"
-              ? ConnectReachability.layerDesktop
-              : ConnectReachability.layer,
-          ),
-        ),
-      ),
+      Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
       Layer.provideMerge(layerRuntimeServices),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(

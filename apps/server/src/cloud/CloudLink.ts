@@ -37,7 +37,11 @@ import {
   RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import { isSecureRelayUrl, normalizeSelfHostedRelayUrl } from "@t3tools/shared/relayUrl";
+import {
+  isSecureRelayUrl,
+  normalizeSecureRelayUrl,
+  normalizeSelfHostedRelayUrl,
+} from "@t3tools/shared/relayUrl";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -99,7 +103,7 @@ import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { relayUrlConfig } from "./publicConfig.ts";
+import { desktopRelayUrlConfig, relayUrlConfig } from "./publicConfig.ts";
 import {
   filterRelayResponse,
   relayRequestError,
@@ -348,22 +352,12 @@ function validateCloudMintPublicKey(
 function invalidRelayConfigField(
   payload: RelayEnvironmentConfigRequest,
 ): CloudLinkRelayConfigInvalidError["field"] | null {
-  if (!normalizeSelfHostedRelayUrl(payload.relayUrl)) return "relayUrl";
   if (payload.relayIssuer !== undefined && !isSecureRelayUrl(payload.relayIssuer)) {
     return "relayIssuer";
   }
   if (payload.environmentCredential.trim().length === 0) return "environmentCredential";
   if (payload.cloudUserId.trim().length === 0) return "cloudUserId";
   return null;
-}
-
-function validateRelayConfigPayload(
-  payload: RelayEnvironmentConfigRequest,
-): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
-  const field = invalidRelayConfigField(payload);
-  return field === null
-    ? Effect.void
-    : Effect.fail(new CloudLinkRelayConfigInvalidError({ field }));
 }
 
 function normalizePemForSignedPayload(value: string): string {
@@ -548,6 +542,12 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const desktop = config.mode === "desktop";
+  const desktopRelayUrl = desktop ? yield* desktopRelayUrlConfig : null;
+  const acceptsRelay = (url: string) =>
+    desktop
+      ? desktopRelayUrl !== null && normalizeSecureRelayUrl(url) === desktopRelayUrl
+      : normalizeSelfHostedRelayUrl(url) !== null;
 
   // Relay-signed text must not name a file directly; a digest is also a fixed, safe length.
   // Untraced: it runs twice per proof inside the health and mint spans.
@@ -747,8 +747,7 @@ const make = Effect.gen(function* () {
           secrets.get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
           secrets.get(RELAY_URL_SECRET),
         ]);
-        if (Option.isNone(relay) || !normalizeSelfHostedRelayUrl(bytesToString(relay.value)))
-          return false;
+        if (Option.isNone(relay) || !acceptsRelay(bytesToString(relay.value))) return false;
         if (Option.isNone(runtimeBytes)) return false;
         const config = Option.getOrNull(decodeRuntimeConfig(bytesToString(runtimeBytes.value)));
         if (config === null || config.providerKind !== "cloudflare_tunnel") return false;
@@ -785,7 +784,8 @@ const make = Effect.gen(function* () {
     },
   ) {
     const apply = Effect.gen(function* () {
-      yield* validateRelayConfigPayload(payload);
+      const field = acceptsRelay(payload.relayUrl) ? invalidRelayConfigField(payload) : "relayUrl";
+      if (field !== null) return yield* new CloudLinkRelayConfigInvalidError({ field });
       yield* validateCloudMintPublicKey(payload.cloudMintPublicKey);
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
@@ -1105,7 +1105,7 @@ const make = Effect.gen(function* () {
     if (
       Option.isNone(runtimeConfig) ||
       Option.isNone(relayUrl) ||
-      !normalizeSelfHostedRelayUrl(bytesToString(relayUrl.value)) ||
+      !acceptsRelay(bytesToString(relayUrl.value)) ||
       Option.isNone(cloudUserId) ||
       Option.isNone(environmentCredential)
     ) {
@@ -1191,7 +1191,7 @@ const make = Effect.gen(function* () {
     if (
       Option.isNone(runtimeConfig) ||
       Option.isNone(relayUrl) ||
-      !normalizeSelfHostedRelayUrl(bytesToString(relayUrl.value)) ||
+      !acceptsRelay(bytesToString(relayUrl.value)) ||
       Option.isNone(cloudUserId) ||
       Option.isNone(environmentCredential)
     ) {
@@ -1399,8 +1399,8 @@ const make = Effect.gen(function* () {
         secrets.get(RELAY_URL_SECRET),
         secrets.get(RELAY_ISSUER_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-        secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
-        secrets.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
+        desktop ? Effect.succeedNone : secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
+        desktop ? Effect.succeedNone : secrets.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
         secrets.get(CLOUD_LINK_REVOKED),
       ],
       { concurrency: 8 },
@@ -1414,6 +1414,7 @@ const make = Effect.gen(function* () {
       connectorPid: connector?.pid ?? null,
     });
     return {
+      ...(desktop ? { tunnelOnly: true } : {}),
       linked: Option.isSome(cloudUserId),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
       cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
@@ -1553,7 +1554,7 @@ const make = Effect.gen(function* () {
 
   const updatePreferences = Effect.fn("environment.cloud.preferences")(
     function* (input: EnvironmentCloudPreferencesRequest) {
-      yield* savePreferences(input);
+      if (!desktop) yield* savePreferences(input);
       return yield* readCloudLinkState();
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("read-preferences")),
@@ -1561,6 +1562,7 @@ const make = Effect.gen(function* () {
 
   const updateLiveActivityPreference = Effect.fn("environment.cloud.updateLiveActivityPreference")(
     function* (liveActivitiesEnabled: boolean) {
+      if (desktop) return { ok: false };
       return yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
           const connection = yield* readRelayConnection.pipe(withSecrets);
@@ -1799,23 +1801,16 @@ const make = Effect.gen(function* () {
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("issue-credential")),
   );
 
-  const desktop = config.mode === "desktop";
-  if (desktop || !ManagedLimits.allowsConnect(managedPolicy)) {
+  if (!ManagedLimits.allowsConnect(managedPolicy)) {
     // Reading state and unlinking stay available so clients can show and leave the old link.
-    if (!desktop)
-      yield* unlink().pipe(
-        Effect.tap(() => Effect.logInfo("T3 Connect is off by managed policy; unlinked.")),
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to unlink T3 Connect turned off by managed policy", { cause }),
-        ),
-      );
+    yield* unlink().pipe(
+      Effect.tap(() => Effect.logInfo("T3 Connect is off by managed policy; unlinked.")),
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to unlink T3 Connect turned off by managed policy", { cause }),
+      ),
+    );
     const refused = Effect.fn("CloudLink.refusedByPolicy")(function* () {
-      return yield* desktop
-        ? new ManagedLimits.ManagedPolicyRefusedError({
-            organization: "This desktop build",
-            action: "T3 Connect",
-          })
-        : ManagedLimits.refuseConnect(managedPolicy);
+      return yield* ManagedLimits.refuseConnect(managedPolicy);
     });
     const notLinked = Effect.fn("CloudLink.notLinkedByPolicy")(() =>
       Effect.succeed({ status: "not_linked" as const }),
@@ -1825,21 +1820,7 @@ const make = Effect.gen(function* () {
     return CloudLink.of({
       linkProof: refused,
       applyRelayConfig: refused,
-      linkState: desktop
-        ? Effect.fn("CloudLink.desktopLinkState")(() =>
-            Effect.succeed({
-              linked: false,
-              linkableHere: false,
-              linkRevoked: false,
-              cloudUserId: null,
-              relayUrl: null,
-              relayIssuer: null,
-              managedTunnelActive: false,
-              publishAgentActivity: false,
-              holdWebhooksWhileOffline: false,
-            }),
-          )
-        : linkState,
+      linkState,
       unlink,
       updatePreferences: refused,
       updateLiveActivityPreference: refused,
@@ -1850,7 +1831,7 @@ const make = Effect.gen(function* () {
       registerManagedTunnelRecovery: notLinked,
       recoverManagedTunnel: notStarted,
       startManagedTunnelIfOriginConfirmed: notStarted,
-      releaseManagedTunnelOnShutdown: desktop ? notStarted : releaseManagedTunnelOnShutdown,
+      releaseManagedTunnelOnShutdown,
     });
   }
 

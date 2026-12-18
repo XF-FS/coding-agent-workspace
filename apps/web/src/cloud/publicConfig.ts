@@ -2,7 +2,11 @@ import {
   clerkFrontendApiHostnameFromPublishableKey,
   relayClerkTokenOptions,
 } from "@t3tools/shared/relayAuth";
-import { isUpstreamT3Hostname, normalizeSelfHostedRelayUrl } from "@t3tools/shared/relayUrl";
+import {
+  isUpstreamT3Hostname,
+  normalizeSecureRelayUrl,
+  normalizeSelfHostedRelayUrl,
+} from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
@@ -56,16 +60,12 @@ function resolveConnectConfig() {
 export function resolveCloudPublicConfig(): CloudPublicConfig {
   const { clerkPublishableKey, clerkJwtTemplate, relayUrl } = resolveConnectConfig();
   return {
-    clerkPublishableKey: trimNonEmpty(
-      import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,
-    ),
-    clerkJwtTemplate: trimNonEmpty(import.meta.env.VITE_CLERK_JWT_TEMPLATE as string | undefined),
+    clerkPublishableKey,
+    clerkJwtTemplate,
     relayUrl:
       typeof window !== "undefined" && window.desktopBridge
-        ? null
-        : normalizeSelfHostedRelayUrl(
-            (import.meta.env.VITE_T3CODE_RELAY_URL as string | undefined) ?? "",
-          ),
+        ? normalizeSecureRelayUrl(relayUrl ?? "")
+        : normalizeSelfHostedRelayUrl(relayUrl ?? ""),
     relayTracing: {
       tracesUrl: normalizeSecureUrl(
         (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",
