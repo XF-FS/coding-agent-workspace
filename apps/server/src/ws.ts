@@ -1956,6 +1956,7 @@ export const layerWsRpc = (
       const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
+      const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
@@ -4668,7 +4669,18 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            layerWsRpc(session, serverBrowser, reportProfiles, readSettingsClient(url.value)).pipe(
+            layerWsRpc(
+              session,
+              serverBrowser,
+              reportProfiles,
+              readSettingsClient(url.value),
+              isDirectRouteRequest(request)
+                ? {
+                    maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+                    ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
+                  }
+                : undefined,
+            ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),

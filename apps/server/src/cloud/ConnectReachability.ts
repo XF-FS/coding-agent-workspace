@@ -579,5 +579,5 @@ export const layerDesktop = Layer.succeed(ConnectReachability, {
     fix: "Connect directly to the host.",
     hint: null,
   })),
-  latest: Effect.succeedNone,
+  latest: Effect.fn("ConnectReachability.latest")(() => Effect.succeedNone),
 });
